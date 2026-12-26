@@ -2,7 +2,7 @@
 
 export const CURRENCIES = [
   { code: 'HKD', symbol: '$', locale: 'zh-HK' },
-  { code: 'BDT', symbol: '৳', locale: 'bn-BD' },
+  { code: 'BDT', symbol: '৳', locale: 'en-BD' },
   { code: 'CNY', symbol: '¥', locale: 'zh-CN' },
   { code: 'USD', symbol: '$', locale: 'en-US' },
   { code: 'EUR', symbol: '€', locale: 'de-DE' },
