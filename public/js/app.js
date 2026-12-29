@@ -1,7 +1,7 @@
 // app.js — main controller: routing, wiring, data menu
 
 import * as store from './store.js';
-import { setCurrency, CURRENCIES, todayISO } from './format.js';
+import { setCurrency, CURRENCIES, todayISO, escapeHtml, money, dateLabel } from './format.js';
 import { initModalChrome, openModal, closeModal, toast, confirmDialog, download } from './ui.js';
 import { openForm, hasForm, openAdjustBalance, deleteRecord } from './forms.js';
 import { dueSoon, nextOccurrence } from './calc.js';
@@ -9,7 +9,7 @@ import {
   viewTitle, renderDashboard, renderTransactions, renderIncome, renderExpenses,
   renderInstallments, renderSubscriptions, renderSavings, renderAccounts, renderDebts,
   renderStatement, setStatementPreset, setStatementRange, stepStatementMonth, statementCSV, statementFilename, statementDocument,
-  setStatementFilter, clearStatementFilter,
+  setStatementFilter, clearStatementFilter, toggleStatementChip, setStatementGroupAll,
   setAccountFilter, clearAccountFilter, setTxnFilter, clearTxnFilter, renderDrillDown, drillDownTitle,
   keywordChips, dropKeyword,
   toggleSelect, selectAll, clearSelection, clearAllSelections, getSelectedIds,
@@ -101,12 +101,16 @@ function navigate(view) {
 }
 
 // ---------- theme ----------
+const THEME_ORDER = ['dark', 'light', 'bauhaus', 'handdrawn', 'neumorphism', 'maximalism'];
+const THEME_COLOR = { dark: '#0a0a0f', light: '#f2f4f3', bauhaus: '#f0f0f0', handdrawn: '#fdfbf7', neumorphism: '#e0e5ec', maximalism: '#0d0d1a' };
 function applyTheme(mode) {
   document.documentElement.dataset.theme = mode;
   localStorage.setItem('gradplan.theme', mode);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[mode] || THEME_COLOR.dark);
 }
 function toggleTheme() {
-  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+  const next = THEME_ORDER[(THEME_ORDER.indexOf(document.documentElement.dataset.theme) + 1) % THEME_ORDER.length];
+  applyTheme(next);
   render();
 }
 
@@ -373,12 +377,20 @@ function wire() {
       return render();
     }
     if (e.target.closest('[data-statement-filter-clear]')) { clearStatementFilter(); return render(); }
+    const statementChip = e.target.closest('[data-statement-chip]');
+    if (statementChip) {
+      // group:value — split on the FIRST colon only, since a category name can contain one.
+      const raw = statementChip.dataset.statementChip;
+      const i = raw.indexOf(':');
+      toggleStatementChip(raw.slice(0, i), raw.slice(i + 1));
+      return render();
+    }
     if (statementPresetBtn) { setStatementPreset(statementPresetBtn.dataset.statementPreset); return render(); }
     const statementStepBtn = e.target.closest('[data-statement-step]');
     if (statementStepBtn) { stepStatementMonth(parseInt(statementStepBtn.dataset.statementStep, 10)); return render(); }
     if (statementExportBtn) {
       if (statementExportBtn.dataset.statementExport === 'csv') {
-        download(`gradplan-statement-${statementFilename()}.csv`, statementCSV(store.getData()), 'text/csv');
+        download(`gradplan-statement-${statementFilename(store.getData())}.csv`, statementCSV(store.getData()), 'text/csv');
         toast('Statement CSV downloaded', 'good');
       } else {
         printStatementDocument(statementDocument(store.getData()));
@@ -449,9 +461,9 @@ function wire() {
     const txnAccount = e.target.closest('[data-txn-account]');
     if (txnAccount) { setTxnFilter({ accountId: txnAccount.value }); resetPage('txn-accounts'); return render(); }
 
-    const statementSelect = e.target.closest('[data-statement-filter]');
-    if (statementSelect) {
-      setStatementFilter({ [statementSelect.dataset.statementFilter]: statementSelect.value });
+    const statementAll = e.target.closest('[data-statement-all]');
+    if (statementAll) {
+      setStatementGroupAll(store.getData(), statementAll.dataset.statementAll, statementAll.checked);
       return render();
     }
 
@@ -462,6 +474,44 @@ function wire() {
     setStatementRange(from, to);
     render();
   });
+
+  // Line chart hover: snap to the nearest day (the chart has one point per day).
+  const chartHover = (e, hide) => {
+    const box = e.target.closest?.('.linechart');
+    document.querySelectorAll('.linechart').forEach(c => {
+      if (c === box && !hide) return;
+      c.querySelector('.lc-cursor').style.display = 'none';
+      c.querySelector('.lc-dot').style.display = 'none';
+      c.querySelector('.lc-tip').style.display = 'none';
+    });
+    if (!box || hide) return;
+    const svg = box.querySelector('svg');
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const pts = JSON.parse(box.dataset.pts);
+    const cx = ((e.clientX - rect.left) / rect.width) * Number(box.dataset.w);
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p[0] - cx) < Math.abs(best[0] - cx)) best = p;
+    const [vx, cy, date, bal, opening] = best;
+    const label = opening ? 'Opening balance' : dateLabel(date);
+    const cursor = box.querySelector('.lc-cursor');
+    cursor.setAttribute('x1', vx); cursor.setAttribute('x2', vx);
+    cursor.style.display = '';
+    const dot = box.querySelector('.lc-dot');
+    dot.setAttribute('cx', vx); dot.setAttribute('cy', cy);
+    dot.style.display = '';
+    const tip = box.querySelector('.lc-tip');
+    tip.innerHTML = `<div style="color:var(--muted)">${escapeHtml(label)}</div><strong>${escapeHtml(money(bal))}</strong>`;
+    tip.style.display = '';
+    const px = (vx / Number(box.dataset.w)) * rect.width;
+    const py = (cy / Number(box.dataset.h)) * rect.height;
+    const flip = px + tip.offsetWidth + 16 > rect.width;
+    tip.style.left = `${flip ? px - tip.offsetWidth - 12 : px + 12}px`;
+    tip.style.top = `${Math.max(0, py - tip.offsetHeight - 8)}px`;
+  };
+  const viewEl = document.getElementById('view-container');
+  viewEl.addEventListener('pointermove', e => chartHover(e, false));
+  viewEl.addEventListener('pointerleave', e => chartHover(e, true));
 
   // Keyword search, shared by the Transactions ledger and the Statement.
   // Debounced either way; how the result is applied differs by scope:
