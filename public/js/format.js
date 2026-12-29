@@ -2,7 +2,9 @@
 
 export const CURRENCIES = [
   { code: 'HKD', symbol: '$', locale: 'zh-HK' },
-  { code: 'BDT', symbol: '৳', locale: 'bn-BD' },
+// BDT uses en-US so numbers render in Latin digits; narrowSymbol below swaps
+// the fallback "BDT" code back for the ৳ symbol.
+  { code: 'BDT', symbol: '৳', locale: 'en-US', narrowSymbol: true },
   { code: 'CNY', symbol: '¥', locale: 'zh-CN' },
   { code: 'USD', symbol: '$', locale: 'en-US' },
   { code: 'EUR', symbol: '€', locale: 'de-DE' },
@@ -18,16 +20,24 @@ function localeFor(code) {
   return (CURRENCIES.find(c => c.code === code) || CURRENCIES[0]).locale;
 }
 
+function fmtOpts(code, extra = {}) {
+  const entry = CURRENCIES.find(c => c.code === code) || CURRENCIES[0];
+  if (entry.narrowSymbol) extra.currencyDisplay = 'narrowSymbol';
+  return extra;
+}
+
 /** Format an amount as currency. */
 export function money(amount, opts = {}) {
   const code = opts.currency || _currency;
   const n = Number.isFinite(amount) ? amount : 0;
   const fractionless = code === 'JPY';
+  const digits = fractionless ? 0 : (opts.cents === false ? 0 : 2);
   try {
     return new Intl.NumberFormat(localeFor(code), {
       style: 'currency', currency: code,
-      minimumFractionDigits: fractionless ? 0 : (opts.cents === false ? 0 : 2),
-      maximumFractionDigits: fractionless ? 0 : (opts.cents === false ? 0 : 2),
+      minimumFractionDigits: digits, maximumFractionDigits: digits,
+      numberingSystem: 'latn',
+      ...fmtOpts(code),
     }).format(n);
   } catch {
     return `${code} ${n.toFixed(2)}`;
@@ -41,6 +51,8 @@ export function moneyCompact(amount) {
   try {
     return new Intl.NumberFormat(localeFor(code), {
       style: 'currency', currency: code, notation: 'compact', maximumFractionDigits: 1,
+      numberingSystem: 'latn',
+      ...fmtOpts(code),
     }).format(n);
   } catch { return money(n); }
 }
@@ -53,6 +65,7 @@ export function pct(fraction, digits = 0) {
 export function num(n, digits = 0) {
   return new Intl.NumberFormat(localeFor(_currency), {
     minimumFractionDigits: digits, maximumFractionDigits: digits,
+    numberingSystem: 'latn',
   }).format(Number.isFinite(n) ? n : 0);
 }
 
